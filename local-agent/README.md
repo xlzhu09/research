@@ -1,36 +1,32 @@
 # Local Agent
 
-A portable local agentic AI app (similar to Claude Code / Codex / Antigravity, plus general day-to-day research) powered by a **FastAPI** backend and **React + Vite** web UI.
+A lightweight, portable agentic AI app (FastAPI + React/Vite) designed to pair with **vLLM** (or any OpenAI-compatible engine such as SGLang, Ollama, LM Studio, or cloud APIs).
 
 ## Features
 
-- **Pluggable Model Backends**:
-  - **Local Hugging Face Transformers** (`Qwen/Qwen3.5-4B` default, switchable model ID + `nf4` / `fp4` / `BF16` + thinking toggle + one-click VRAM unload).
-  - **OpenAI-Compatible API** (works with Ollama, vLLM, SGLang, LM Studio, OpenAI, etc.).
+- **Model-Agnostic Backend**: Connects to any OpenAI-compatible `/v1/chat/completions` endpoint (defaults to local vLLM on `http://127.0.0.1:8001/v1` serving `AxionML/Qwen3.5-4B-NVFP4`).
 - **Agent Tools**:
-  - **Workspace files**: `list_files`, `read_file`, `write_file`, `edit_file`, `search_files` (jailed to the selected workspace root).
+  - **Workspace files**: `list_files`, `read_file`, `write_file`, `edit_file`, `search_files` (jailed to workspace root).
   - **Shell execution**: `run_shell` (PowerShell on Windows, bash on Linux/macOS) with **human-in-the-loop approval**.
-  - **Web research**: `web_search` (DuckDuckGo, no API key required) and `fetch_url`.
-- **Single-Server Portable Mode**: Once `frontend` is built (`npm run build`), FastAPI serves both the API and the React UI on `http://127.0.0.1:8000` (or `0.0.0.0:8000` for LAN / remote access).
+  - **Web research**: `web_search` (DuckDuckGo via `ddgs`, free / no API key) and `fetch_url`.
+- **Live GPU Telemetry**: Auto-updating NVIDIA GPU utilization, VRAM, temperature, and power draw via `/api/gpu`.
+- **Structured Logging**: Writes JSONL + text logs to `local-agent/logs/` and exposes `GET /api/logs`.
 
 ## Quick Start
 
-### Option 1: Single-command mode (recommended after `npm run build`)
-```powershell
-cd local-agent/backend
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-Then open **http://127.0.0.1:8000** in your browser.
+1. **Start vLLM in WSL2** (port `8001`):
+   ```powershell
+   .\local-agent\start-vllm.ps1
+   ```
+2. **Start Local Agent** (port `8000`, serves both API and built React UI):
+   ```powershell
+   cd local-agent/backend
+   uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+3. Open **http://127.0.0.1:8000** in your browser.
 
-### Option 2: Dev mode (hot-reload UI + API)
-Terminal 1 (Backend):
-```powershell
-cd local-agent/backend
-uv run uvicorn app.main:app --reload --port 8000
-```
-Terminal 2 (Frontend):
+### Frontend Dev Mode (optional hot-reload)
 ```powershell
 cd local-agent/frontend
-npm run dev
+npm.cmd run dev
 ```
-Then open **http://localhost:5173**.

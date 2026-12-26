@@ -1,4 +1,4 @@
-import { HealthStatus, ModelConfig, StreamEvent } from "./types";
+import { GpuResponse, HealthStatus, ModelConfig, StreamEvent } from "./types";
 
 export async function fetchHealth(): Promise<HealthStatus> {
   const res = await fetch("/api/health");
@@ -6,8 +6,10 @@ export async function fetchHealth(): Promise<HealthStatus> {
   return res.json();
 }
 
-export async function unloadLocalModel(): Promise<void> {
-  await fetch("/api/unload", { method: "POST" });
+export async function fetchGpuStats(): Promise<GpuResponse> {
+  const res = await fetch("/api/gpu");
+  if (!res.ok) throw new Error(`GPU stats failed: ${res.status}`);
+  return res.json();
 }
 
 export async function sendApproval(approvalId: string, approved: boolean): Promise<void> {

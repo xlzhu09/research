@@ -38,6 +38,8 @@ class OpenAICompatProvider(BaseLLMProvider):
         }
         if config.enable_thinking:
             payload["reasoning_effort"] = config.thinking_effort
+        else:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

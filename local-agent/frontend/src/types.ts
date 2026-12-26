@@ -1,16 +1,11 @@
-export type ProviderType = "hf_local" | "openai_compat";
-export type QuantType = "none" | "nf4" | "fp4";
 export type ThinkingEffort = "low" | "medium" | "high";
 
 export interface ModelConfig {
-  provider: ProviderType;
-  hf_model_id: string;
-  hf_quant: QuantType;
-  enable_thinking: boolean;
-  thinking_effort: ThinkingEffort;
   api_base_url: string;
   api_model: string;
   api_key: string;
+  enable_thinking: boolean;
+  thinking_effort: ThinkingEffort;
   temperature: number;
   max_new_tokens: number;
 }
@@ -35,17 +30,25 @@ export interface ChatMessage {
   elapsed_s?: number;
 }
 
+export interface GpuStats {
+  available: boolean;
+  name?: string;
+  utilization_pct?: number;
+  memory_used_gb?: number;
+  memory_total_gb?: number;
+  memory_pct?: number;
+  temperature_c?: number | null;
+  power_w?: number | null;
+  power_limit_w?: number | null;
+}
+
+export interface GpuResponse {
+  gpu: GpuStats;
+}
+
 export interface HealthStatus {
   ok: boolean;
   default_workspace: string;
-  hf_local: {
-    loaded: boolean;
-    model_id: string | null;
-    quant: string | null;
-    device: string;
-    vram_gb: number;
-    load_seconds: number;
-  };
 }
 
 export type StreamEvent =

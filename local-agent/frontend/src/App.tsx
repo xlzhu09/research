@@ -14,21 +14,12 @@ import {
   ShieldAlert,
   Square,
   Terminal,
-  Trash2,
   User,
   Wrench,
   X,
 } from "lucide-react";
-import { fetchHealth, sendApproval, streamAgentChat, unloadLocalModel } from "./api";
-import { ChatMessage, HealthStatus, ModelConfig, QuantType, ThinkingEffort, ToolEvent } from "./types";
-
-const HF_PRESETS = [
-  "Qwen/Qwen3.5-4B",
-  "Qwen/Qwen3-8B",
-  "microsoft/Phi-4-mini-instruct",
-  "microsoft/phi-4",
-  "google/gemma-3-4b-it",
-];
+import { fetchGpuStats, fetchHealth, sendApproval, streamAgentChat } from "./api";
+import { ChatMessage, GpuStats, HealthStatus, ModelConfig, ThinkingEffort, ToolEvent } from "./types";
 
 const STARTER_PROMPTS = [
   "List the files in this workspace and summarize the project structure.",
@@ -38,16 +29,13 @@ const STARTER_PROMPTS = [
 ];
 
 const DEFAULT_CONFIG: ModelConfig = {
-  provider: "hf_local",
-  hf_model_id: "Qwen/Qwen3.5-4B",
-  hf_quant: "nf4",
+  api_base_url: "http://127.0.0.1:8001/v1",
+  api_model: "AxionML/Qwen3.5-4B-NVFP4",
+  api_key: "",
   enable_thinking: true,
   thinking_effort: "medium",
-  api_base_url: "http://127.0.0.1:11434/v1",
-  api_model: "qwen3:8b",
-  api_key: "",
   temperature: 0.4,
-  max_new_tokens: 1024,
+  max_new_tokens: 2048,
 };
 
 function summarizeToolArgs(name: string, args: Record<string, unknown>): string {
@@ -111,7 +99,9 @@ function ToolCard({
             <div className="approval-bar">
               <div className="approval-text">
                 <ShieldAlert size={15} />
-                <span>Allow agent to run <strong>{tool.name}</strong>?</span>
+                <span>
+                  Allow agent to run <strong>{tool.name}</strong>?
+                </span>
               </div>
               <div className="approval-actions">
                 <button
@@ -154,6 +144,7 @@ export default function App() {
   });
   const [requireApproval, setRequireApproval] = useState<boolean>(true);
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [gpu, setGpu] = useState<GpuStats | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState<string>("");
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
@@ -176,11 +167,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const pollGpu = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetchGpuStats();
+        if (!active) return;
+        setGpu(res.gpu);
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    pollGpu();
+    const timer = window.setInterval(pollGpu, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
   const handleApprove = async (approvalId: string, approved: boolean) => {
-    // Clear pending state immediately in UI
     setMessages((prev) =>
       prev.map((m) =>
         m.tools
@@ -297,7 +307,7 @@ export default function App() {
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, error: (err as Error).message } : m))
+          prev.map((m) => (m.id === assistantId ? { ...m, status: "", error: (err as Error).message } : m))
         );
       }
     } finally {
@@ -310,16 +320,6 @@ export default function App() {
   const stopStreaming = () => {
     abortRef.current?.abort();
   };
-
-  const handleUnload = async () => {
-    await unloadLocalModel();
-    refreshHealth();
-  };
-
-  const activeModelLabel =
-    config.provider === "hf_local"
-      ? `${config.hf_model_id} (${config.hf_quant})`
-      : `${config.api_model} @ ${config.api_base_url}`;
 
   return (
     <div className="app-shell">
@@ -339,151 +339,129 @@ export default function App() {
         </div>
 
         <div className="sidebar-section">
-          <label className="field-label">Backend Provider</label>
-          <div className="segmented">
-            <button
-              type="button"
-              className={config.provider === "hf_local" ? "active" : ""}
-              onClick={() => setConfig((c) => ({ ...c, provider: "hf_local" }))}
-            >
-              HF Local
-            </button>
-            <button
-              type="button"
-              className={config.provider === "openai_compat" ? "active" : ""}
-              onClick={() => setConfig((c) => ({ ...c, provider: "openai_compat" }))}
-            >
-              OpenAI API
-            </button>
+          <label className="field-label">Model Server (OpenAI-Compatible)</label>
+          <input
+            className="input"
+            value={config.api_base_url}
+            onChange={(e) => setConfig((c) => ({ ...c, api_base_url: e.target.value }))}
+            placeholder="http://127.0.0.1:8001/v1"
+          />
+
+          <label className="field-label">Model Name</label>
+          <input
+            className="input"
+            value={config.api_model}
+            onChange={(e) => setConfig((c) => ({ ...c, api_model: e.target.value }))}
+            placeholder="AxionML/Qwen3.5-4B-NVFP4"
+          />
+
+          <div className="row-2">
+            <div>
+              <label className="field-label">API Key (optional)</label>
+              <input
+                className="input"
+                type="password"
+                value={config.api_key}
+                onChange={(e) => setConfig((c) => ({ ...c, api_key: e.target.value }))}
+                placeholder="Not needed for local vLLM"
+              />
+            </div>
+            <div>
+              <label className="field-label">Temp</label>
+              <input
+                className="input"
+                type="number"
+                step="0.1"
+                min="0"
+                max="1.5"
+                value={config.temperature}
+                onChange={(e) =>
+                  setConfig((c) => ({ ...c, temperature: parseFloat(e.target.value) || 0 }))
+                }
+              />
+            </div>
           </div>
-        </div>
 
-        {config.provider === "hf_local" ? (
-          <div className="sidebar-section">
-            <label className="field-label">Hugging Face Model</label>
+          <label className="checkbox-row">
             <input
-              className="input"
-              list="hf-presets"
-              value={config.hf_model_id}
-              onChange={(e) => setConfig((c) => ({ ...c, hf_model_id: e.target.value }))}
-              placeholder="Qwen/Qwen3.5-4B"
+              type="checkbox"
+              checked={config.enable_thinking}
+              onChange={(e) => setConfig((c) => ({ ...c, enable_thinking: e.target.checked }))}
             />
-            <datalist id="hf-presets">
-              {HF_PRESETS.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            <span>Enable thinking mode</span>
+          </label>
 
-            <div className="row-2">
-              <div>
-                <label className="field-label">Quantization</label>
-                <select
-                  className="input"
-                  value={config.hf_quant}
-                  onChange={(e) =>
-                    setConfig((c) => ({ ...c, hf_quant: e.target.value as QuantType }))
-                  }
-                >
-                  <option value="nf4">4-bit NF4</option>
-                  <option value="fp4">4-bit FP4</option>
-                  <option value="none">BF16 (Full)</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">Temp</label>
-                <input
-                  className="input"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="1.5"
-                  value={config.temperature}
-                  onChange={(e) =>
-                    setConfig((c) => ({ ...c, temperature: parseFloat(e.target.value) || 0 }))
-                  }
-                />
+          {config.enable_thinking && (
+            <div className="effort-block">
+              <label className="field-label">Thinking Effort</label>
+              <div className="segmented segmented-3">
+                {(["low", "medium", "high"] as ThinkingEffort[]).map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    className={config.thinking_effort === level ? "active" : ""}
+                    onClick={() => setConfig((c) => ({ ...c, thinking_effort: level }))}
+                  >
+                    {level.charAt(0).toUpperCase() + level.slice(1)}
+                  </button>
+                ))}
               </div>
             </div>
+          )}
 
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={config.enable_thinking}
-                onChange={(e) => setConfig((c) => ({ ...c, enable_thinking: e.target.checked }))}
-              />
-              <span>Enable thinking mode (Qwen3 / 3.5)</span>
-            </label>
+          {gpu?.available && (
+            <div className="gpu-box">
+              <div className="gpu-row">
+                <Cpu size={14} />
+                <span className="truncate">{gpu.name}</span>
+                <span className="gpu-live-badge">LIVE</span>
+              </div>
 
-            {config.enable_thinking && (
-              <div className="effort-block">
-                <label className="field-label">Thinking Effort</label>
-                <div className="segmented segmented-3">
-                  {(["low", "medium", "high"] as ThinkingEffort[]).map((level) => (
-                    <button
-                      key={level}
-                      type="button"
-                      className={config.thinking_effort === level ? "active" : ""}
-                      onClick={() => setConfig((c) => ({ ...c, thinking_effort: level }))}
-                      title={
-                        level === "low"
-                          ? "Up to 256 thinking tokens"
-                          : level === "medium"
-                          ? "Up to 768 thinking tokens"
-                          : "Up to 2048 thinking tokens"
-                      }
-                    >
-                      {level.charAt(0).toUpperCase() + level.slice(1)}
-                    </button>
-                  ))}
+              <div className="meter-block">
+                <div className="meter-label">
+                  <span>GPU Util</span>
+                  <span>{gpu.utilization_pct}%</span>
+                </div>
+                <div className="meter-track">
+                  <div
+                    className="meter-fill meter-util"
+                    style={{ width: `${Math.min(100, gpu.utilization_pct ?? 0)}%` }}
+                  />
                 </div>
               </div>
-            )}
 
-            {health && (
-              <div className="gpu-box">
-                <div className="gpu-row">
-                  <Cpu size={14} />
-                  <span className="truncate">{health.hf_local.device}</span>
+              <div className="meter-block">
+                <div className="meter-label">
+                  <span>VRAM</span>
+                  <span>
+                    {gpu.memory_used_gb} / {gpu.memory_total_gb} GB ({gpu.memory_pct}%)
+                  </span>
                 </div>
-                <div className="gpu-meta">
-                  {health.hf_local.loaded
-                    ? `Loaded: ${health.hf_local.model_id} (${health.hf_local.vram_gb} GB)`
-                    : "Model not loaded yet (loads on first message)"}
+                <div className="meter-track">
+                  <div
+                    className={`meter-fill ${
+                      (gpu.memory_pct ?? 0) >= 90
+                        ? "meter-err"
+                        : (gpu.memory_pct ?? 0) >= 75
+                        ? "meter-warn"
+                        : "meter-vram"
+                    }`}
+                    style={{ width: `${Math.min(100, gpu.memory_pct ?? 0)}%` }}
+                  />
                 </div>
-                {health.hf_local.loaded && (
-                  <button type="button" className="btn btn-subtle" onClick={handleUnload}>
-                    <Trash2 size={13} /> Unload VRAM
-                  </button>
+              </div>
+
+              <div className="gpu-pills">
+                {gpu.temperature_c != null && <span>{gpu.temperature_c}°C</span>}
+                {gpu.power_w != null && (
+                  <span>
+                    {gpu.power_w}W{gpu.power_limit_w ? ` / ${gpu.power_limit_w}W` : ""}
+                  </span>
                 )}
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="sidebar-section">
-            <label className="field-label">Base URL</label>
-            <input
-              className="input"
-              value={config.api_base_url}
-              onChange={(e) => setConfig((c) => ({ ...c, api_base_url: e.target.value }))}
-              placeholder="http://127.0.0.1:11434/v1"
-            />
-            <label className="field-label">Model Name</label>
-            <input
-              className="input"
-              value={config.api_model}
-              onChange={(e) => setConfig((c) => ({ ...c, api_model: e.target.value }))}
-              placeholder="qwen3:8b"
-            />
-            <label className="field-label">API Key (optional)</label>
-            <input
-              className="input"
-              type="password"
-              value={config.api_key}
-              onChange={(e) => setConfig((c) => ({ ...c, api_key: e.target.value }))}
-              placeholder="sk-..."
-            />
-          </div>
-        )}
+            </div>
+          )}
+        </div>
 
         <div className="sidebar-section">
           <label className="field-label">
@@ -540,7 +518,9 @@ export default function App() {
 
       <main className="chat-main">
         <header className="chat-header">
-          <div className="chat-header-model">{activeModelLabel}</div>
+          <div className="chat-header-model">
+            {config.api_model} <span className="tool-preview">@ {config.api_base_url}</span>
+          </div>
           <div className={`status-dot ${health?.ok ? "online" : "offline"}`}>
             {health?.ok ? "Backend Ready" : "Backend Offline"}
           </div>
@@ -552,8 +532,8 @@ export default function App() {
               <Bot size={36} className="empty-icon" />
               <h2>Local Agent</h2>
               <p>
-                Code, inspect files, run approved commands, or research day-to-day topics with your
-                local GPU or any OpenAI-compatible backend.
+                Code, inspect files, run approved commands, or research day-to-day topics powered by
+                local vLLM (or any OpenAI-compatible engine).
               </p>
               <div className="starter-grid">
                 {STARTER_PROMPTS.map((p) => (

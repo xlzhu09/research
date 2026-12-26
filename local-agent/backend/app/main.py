@@ -1,4 +1,4 @@
-"""FastAPI server for local-agent (SSE chat streaming, tool approvals, model switching)."""
+"""FastAPI server for local-agent (SSE chat streaming, tool approvals, live GPU telemetry)."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ from pydantic import BaseModel, Field
 
 from app.agent import ApprovalManager, run_agent_stream
 from app.config import DEFAULT_WORKSPACE, ModelConfig
+from app.gpu_stats import get_gpu_stats
 from app.logging_utils import JSONL_LOG_PATH, TEXT_LOG_PATH, log_event, read_recent_logs
-from app.providers.hf_local import HFLocalProvider
 from app.providers.openai_compat import OpenAICompatProvider
 
-app = FastAPI(title="Local Agent", version="0.1.0")
+app = FastAPI(title="Local Agent", version="0.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -28,8 +28,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-hf_provider = HFLocalProvider()
-openai_provider = OpenAICompatProvider()
+provider = OpenAICompatProvider()
 approvals = ApprovalManager()
 
 
@@ -51,7 +50,6 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "default_workspace": DEFAULT_WORKSPACE,
-        "hf_local": hf_provider.status(),
         "log_files": {
             "text": str(TEXT_LOG_PATH),
             "jsonl": str(JSONL_LOG_PATH),
@@ -59,15 +57,14 @@ async def health() -> dict[str, Any]:
     }
 
 
+@app.get("/api/gpu")
+async def gpu_metrics() -> dict[str, Any]:
+    return {"gpu": await get_gpu_stats()}
+
+
 @app.get("/api/logs")
 async def get_logs(limit: int = 100) -> dict[str, Any]:
     return {"events": read_recent_logs(limit=max(1, min(limit, 500)))}
-
-
-@app.post("/api/unload")
-async def unload_local_model() -> dict[str, Any]:
-    hf_provider.unload()
-    return {"ok": True, "hf_local": hf_provider.status()}
 
 
 @app.post("/api/approve")
@@ -80,8 +77,6 @@ async def approve_tool(req: ApprovalRequest) -> dict[str, Any]:
 
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatRequest) -> StreamingResponse:
-    provider = hf_provider if req.config.provider == "hf_local" else openai_provider
-
     async def event_generator():
         try:
             async for event in run_agent_stream(
@@ -109,7 +104,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
     )
 
 
-# Serve built React frontend if present (for single-command deployment / remote hosting)
+# Serve built React frontend if present (single-command deployment)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if FRONTEND_DIST.is_dir():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")

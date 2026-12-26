@@ -11,7 +11,6 @@ from typing import Any, AsyncIterator
 from app.config import ModelConfig
 from app.logging_utils import log_event
 from app.providers.base import BaseLLMProvider, ToolCall, strip_thinking_and_tool_xml
-from app.providers.hf_local import HFLocalProvider
 from app.tools.registry import APPROVAL_REQUIRED_TOOLS, execute_tool, get_enabled_schemas
 
 SYSTEM_PROMPT = """You are a capable local AI assistant running on the user's machine, helping with both software engineering (code, files, shell commands) and general day-to-day tasks (research, writing, analysis).
@@ -59,7 +58,6 @@ class VisibleStreamFilter:
         self._emitted_any = False
 
     def feed(self, chunk: str) -> tuple[str, str | None]:
-        """Returns (visible_text_delta, optional_status_update)."""
         self._buf += chunk
         visible_parts: list[str] = []
         status: str | None = None
@@ -71,7 +69,6 @@ class VisibleStreamFilter:
                     self._buf = self._buf[end_idx + len("</think>") :].lstrip("\r\n")
                     self._in_think = False
                     continue
-                # Keep tail in case </think> spans chunks
                 if len(self._buf) > 16:
                     self._buf = self._buf[-16:]
                 break
@@ -86,10 +83,8 @@ class VisibleStreamFilter:
                     self._buf = self._buf[-16:]
                 break
 
-            # Not inside think or tool: look for <think> or <tool_call>
             think_idx = self._buf.find("<think>")
             tool_idx = self._buf.find("<tool_call>")
-            # Also handle unmatched </think> if model emitted thinking without opening tag
             close_think_idx = self._buf.find("</think>") if not self._emitted_any else -1
 
             if close_think_idx != -1 and (think_idx == -1 or close_think_idx < think_idx):
@@ -112,7 +107,6 @@ class VisibleStreamFilter:
                     status = "Preparing tool call…"
                 continue
 
-            # Hold back a small tail if buffer ends with a partial '<' tag prefix
             last_lt = self._buf.rfind("<")
             if last_lt != -1 and len(self._buf) - last_lt < len("<tool_call>"):
                 safe = self._buf[:last_lt]
@@ -131,7 +125,7 @@ class VisibleStreamFilter:
 
 def _format_tool_status(name: str, args: dict[str, Any]) -> str:
     if name == "web_search":
-        return f"Searching web: \"{args.get('query', '')}\"…"
+        return f'Searching web: "{args.get("query", "")}"…'
     if name == "fetch_url":
         return f"Reading {args.get('url', 'page')}…"
     if name == "read_file":
@@ -139,7 +133,7 @@ def _format_tool_status(name: str, args: dict[str, Any]) -> str:
     if name == "list_files":
         return f"Listing files in {args.get('path', '.')}…"
     if name == "search_files":
-        return f"Searching workspace for \"{args.get('query', '')}\"…"
+        return f'Searching workspace for "{args.get("query", "")}"…'
     if name == "write_file":
         return f"Writing {args.get('path', 'file')}…"
     if name == "edit_file":
@@ -168,21 +162,12 @@ async def run_agent_stream(
     log_event(
         "chat_start",
         request_id,
-        provider=config.provider,
-        model=config.hf_model_id if config.provider == "hf_local" else config.api_model,
-        quant=config.hf_quant if config.provider == "hf_local" else "api",
+        base_url=config.api_base_url,
+        model=config.api_model,
         workspace=workspace,
         tools=enabled_tool_groups,
         prompt=str(last_user)[:300],
     )
-
-    if isinstance(provider, HFLocalProvider) and not provider.is_loaded_for(
-        config.hf_model_id, config.hf_quant
-    ):
-        yield {
-            "type": "status",
-            "message": f"Loading {config.hf_model_id} ({config.hf_quant}) onto GPU…",
-        }
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": f"{SYSTEM_PROMPT}\nCurrent workspace: {workspace}"},
@@ -201,7 +186,7 @@ async def run_agent_stream(
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         usage: dict[str, Any] = {}
-        stream_filter = VisibleStreamFilter(expect_thinking=config.enable_thinking)
+        stream_filter = VisibleStreamFilter(expect_thinking=False)
         emitted_answer_tokens = False
 
         async for chunk in provider.stream_chat(messages, tools, config):
@@ -238,7 +223,6 @@ async def run_agent_stream(
             log_event("chat_done", request_id, steps=step, elapsed_s=total_s)
             return
 
-        # Clear any intermediate pre-tool narration so only clean tool cards + final answer appear
         yield {"type": "step_text", "content": ""}
 
         messages.append(
