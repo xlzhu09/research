@@ -1,0 +1,26 @@
+[project]
+name = "rl-tool-use"
+version = "0.1.0"
+description = "RLVR (GRPO) for SLM tool-use on xLAM 60k supporting Full-Param, BF16 LoRA, and 4-bit QLoRA"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "accelerate>=1.6.0",
+    "bitsandbytes>=0.45.5",
+    "datasets>=3.5.0",
+    "huggingface-hub[hf-xet]>=0.30.0",
+    "peft>=0.15.0",
+    "torch>=2.7.0",
+    "transformers>=4.51.0",
+    "trl>=0.17.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
